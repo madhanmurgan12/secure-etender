@@ -1,3 +1,9 @@
+databases:
+  - name: etender-db
+    plan: free
+    databaseName: etender
+    user: etender
+
 services:
   - type: web
     name: etender-cloud
@@ -10,6 +16,8 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.8
       - key: DATABASE_URL
-        sync: false          # paste the Neon connection string when Render asks
+        fromDatabase:
+          name: etender-db
+          property: connectionString
       - key: CLOUD_SECRET
-        generateValue: true  # seed of the cloud's SHA-256 signing key
+        generateValue: true

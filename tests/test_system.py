@@ -253,3 +253,12 @@ def test_deadline_closes_tender(monkeypatch):
     late = prepare_bid(detail, rec["slips"][0]["name"], rec["slips"][0]["company"],
                        rec["slips"][0]["secret_code"], 5)
     assert "closed" in str(rejected("T-DL", late).detail)
+
+
+def test_public_api_never_shows_secret_code_hashes():
+    import json as _json
+    _, detail = api.get("/api/tenders/T-SEC")
+    public_text = _json.dumps(detail)
+    for s in S:
+        assert code_hash("T-SEC", s["bidder_id"], s["secret_code"]) not in public_text
+    assert "code_hash" not in public_text

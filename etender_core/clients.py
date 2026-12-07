@@ -178,7 +178,7 @@ class Authority:
         pub, priv = generate_paillier_keypair(key_bits)
         self.log(f"     done in {time.time() - t0:.1f} s (private key stays on THIS laptop)")
         close_code = "".join(secrets.choice("0123456789") for _ in range(6))
-        entries, slips = [], []
+        entries, slips, code_hashes = [], [], {}
         seen = set()
         for k, (name, company) in enumerate(bidders, 1):
             bid_id = bidder_id_for(name, company, tender_id)
@@ -187,17 +187,21 @@ class Authority:
             seen.add(bid_id)
             code = new_secret_code()
             label = f"Bidder-{k:02d}" if len(bidders) < 100 else f"Bidder-{k:03d}"
-            entries.append({"bidder_id": bid_id, "label": label, "name": name, "company": company,
-                            "code_hash": code_hash(tender_id, bid_id, code)})
+            entries.append({"bidder_id": bid_id, "label": label, "name": name, "company": company})
+            code_hashes[bid_id] = code_hash(tender_id, bid_id, code)
             slips.append({"label": label, "name": name, "company": company,
                           "bidder_id": bid_id, "secret_code": code})
         tender = {"tender_id": tender_id, "title": title, "description": description,
                   "paillier_n": format(pub.n, "x"),
                   "deadline": deadline if deadline else round(time.time() + minutes * 60),
-                  "close_code_hash": close_code_hash(tender_id, close_code),
                   "bidders": entries}
+        # code hashes are sent in a separate signed message that the cloud never publishes
+        private = {"action": "codes", "tender_id": tender_id, "code_hashes": code_hashes,
+                   "close_code_hash": close_code_hash(tender_id, close_code)}
         sig = self.sign({"action": "publish", "tender": tender})
-        self.api.post("/api/tenders", {"tender": tender, "sig": sig})
+        private_sig = self.sign(private)
+        self.api.post("/api/tenders", {"tender": tender, "sig": sig,
+                                       "private": private, "private_sig": private_sig})
         record = {"tender_id": tender_id, "title": title, "paillier_private": priv.to_dict(),
                   "close_code": close_code, "slips": slips, "created": time.time()}
         (self.dir / f"tender_{tender_id}.json").write_text(json.dumps(record, indent=2))

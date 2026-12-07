@@ -231,15 +231,22 @@ def get_audit():
 @app.post("/api/tenders")
 def publish_tender(body: dict = Body(...)):
     tender, sig = body.get("tender"), body.get("sig")
-    if not isinstance(tender, dict):
+    private, private_sig = body.get("private"), body.get("private_sig")
+    if not isinstance(tender, dict) or not isinstance(private, dict):
         raise HTTPException(400, "missing tender")
     verify_authority({"action": "publish", "tender": tender}, sig)
     tid = str(tender.get("tender_id", ""))
+    if private.get("action") != "codes" or private.get("tender_id") != tid:
+        raise HTTPException(400, "bad private registration")
+    verify_authority(private, private_sig)
     if not tid or len(tid) > 40 or set(tid) - TENDER_ID_CHARS:
         raise HTTPException(400, "bad tender id")
     blist = tender.get("bidders") or []
     if not (2 <= len(blist) <= MAX_BIDDERS):
         raise HTTPException(400, f"tender needs 2 to {MAX_BIDDERS} bidders")
+    codes = private.get("code_hashes") or {}
+    if set(codes) != {b["bidder_id"] for b in blist}:
+        raise HTTPException(400, "secret-code hashes do not match the bidder list")
     n = int(tender["paillier_n"], 16)
     if n.bit_length() < 1024:
         raise HTTPException(400, "Paillier key too small")
@@ -249,13 +256,13 @@ def publish_tender(body: dict = Body(...)):
         conn.execute(db.tenders.insert().values(
             id=tid, title=tender["title"], description=tender.get("description", ""),
             paillier_n=tender["paillier_n"], deadline=float(tender["deadline"]),
-            status="OPEN", close_code_hash=tender["close_code_hash"], created_at=now(),
+            status="OPEN", close_code_hash=private["close_code_hash"], created_at=now(),
             tender_json=json.dumps(tender), authority_sig=json.dumps(sig),
             package_status="NONE", package_progress=0))
         for b in blist:
             conn.execute(db.bidders.insert().values(
                 tender_id=tid, bidder_id=b["bidder_id"], name=b["name"], company=b["company"],
-                label=b["label"], code_hash=b["code_hash"], failed=0, locked=False))
+                label=b["label"], code_hash=codes[b["bidder_id"]], failed=0, locked=False))
     db.audit_record(engine, "CLOUD", "Tender published (authority signature valid)",
                     {"tender_id": tid, "bidders": len(blist), "key_bits": n.bit_length(),
                      "deadline": tender["deadline"]})

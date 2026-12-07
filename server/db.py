@@ -67,6 +67,12 @@ audit = Table("audit", metadata,
 
 def make_engine(url=None):
     url = url or os.environ.get("DATABASE_URL") or "sqlite:///etender_local.db"
+    # tolerate a pasted block such as  DATABASE_URL="postgresql://..."  (with quotes / comments)
+    import re
+    found = re.findall(r"postgres(?:ql)?://[^\s\"']+", url)
+    if found:
+        pooled = [u for u in found if "-pooler." in u]
+        url = (pooled or found)[0]
     if url.startswith("postgres://"):
         url = "postgresql://" + url[len("postgres://"):]
     kwargs = {"pool_pre_ping": True}

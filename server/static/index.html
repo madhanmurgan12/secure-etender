@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tenders · Secure E-Tender</title><link rel="stylesheet" href="/css/style.css"></head>
+<body>
+<main class="page">
+  <h1>Tenders</h1>
+  <p class="lede">Your bid amount is encrypted on this computer before it is sent. Nobody — not the cloud, not the authority — sees it unless it is the winning bid.</p>
+  <section class="sheet" id="list" aria-live="polite"><p class="muted">Loading tenders…</p></section>
+</main>
+<script src="/js/common.js"></script>
+<script>
+shell("/");
+let offset = 0;
+async function load() {
+  try {
+    const info = await api("/api/info"); offset = info.server_time - Date.now() / 1000;
+    const ts = await api("/api/tenders");
+    if (!ts.length) {
+      $("#list").innerHTML = `<h2>No tenders yet</h2><p class="muted">When the authority publishes a tender it appears here. Keep this page open — it refreshes on its own.</p>`;
+      return;
+    }
+    $("#list").innerHTML = ts.map(t => `
+      <article class="tender">
+        <div>
+          <h2 style="margin:0">${esc(t.title)}</h2>
+          <div class="meta"><span>${esc(t.id)}</span><span class="status ${t.status}">${STATUS_TEXT[t.status]}</span>
+            <span>${t.status === "OPEN" ? `Closes in <b data-deadline="${t.deadline}">${countdown(t.deadline, offset)}</b>` : `Closed ${when(t.deadline * 1000)}`}</span>
+            <span>${t.bids} of ${t.registered} bidders have bid</span></div>
+          ${t.description ? `<p class="small" style="margin:8px 0 0">${esc(t.description)}</p>` : ""}
+        </div>
+        <div class="go">
+          ${t.status === "OPEN" ? `<a class="btn" href="/bid.html?t=${encodeURIComponent(t.id)}">Place a bid</a>` : ""}
+          <a class="btn quiet" href="/board.html?t=${encodeURIComponent(t.id)}">${t.status === "AWARDED" ? "See result" : "Watch live"}</a>
+        </div>
+      </article>`).join("");
+  } catch (e) {
+    $("#list").innerHTML = `<div class="note warn">The cloud server is waking up (free servers sleep when idle). This usually takes under a minute — the page will retry by itself.</div>`;
+  }
+}
+load(); setInterval(load, 5000);
+setInterval(() => document.querySelectorAll("[data-deadline]").forEach(el => el.textContent = countdown(+el.dataset.deadline, offset)), 1000);
+</script>
+</body></html>

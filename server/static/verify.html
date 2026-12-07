@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Check a receipt · Secure E-Tender</title><link rel="stylesheet" href="/css/style.css"></head>
+<body>
+<main class="page">
+  <h1>Check a receipt</h1>
+  <p class="lede">Enter a receipt number or open a downloaded receipt. Your own browser checks the cloud's SHA-256 signature, so you don't have to take the server's word for it.</p>
+  <section class="sheet">
+    <label for="h" style="margin-top:0">Receipt number (bid hash)</label>
+    <input id="h" class="hex" style="font-size:14px" placeholder="64 characters, 0–9 and a–f">
+    <div class="actions"><button class="btn" id="go">Check receipt</button>
+      <label class="btn quiet" style="margin:0">Open receipt file<input type="file" id="file" accept=".json" class="hide"></label></div>
+    <div id="out" aria-live="polite"></div>
+  </section>
+</main>
+<script src="/js/common.js"></script><script src="/js/crypto.js"></script>
+<script>
+shell("/verify.html");
+async function check(local) {
+  const info = await api("/api/info");
+  let rec = local;
+  const typed = $("#h").value.trim().toLowerCase();
+  if (!rec && !/^[0-9a-f]{64}$/.test(typed)) { $("#out").innerHTML = `<div class="note bad">A receipt number is 64 characters long, using only 0–9 and a–f.</div>`; return; }
+  try { if (!rec) rec = await api("/api/receipt/" + typed); }
+  catch (e) { $("#out").innerHTML = `<div class="note bad">No bid with this receipt number is stored in the cloud.</div>`; return; }
+  let stored = null;
+  try { stored = await api("/api/receipt/" + rec.receipt.bid_hash); } catch (e) {}
+  const sigOk = ETCrypto.merkleVerify(info.cloud_root, rec.receipt, rec.cloud_signature, info.cloud_height);
+  const included = stored && stored.receipt.bid_hash === rec.receipt.bid_hash;
+  const r = rec.receipt, good = sigOk && included;
+  $("#out").innerHTML = `<div class="rule"></div><div class="envelope">${seal(r.bid_hash, 96)}<div class="who">
+      <h2 style="margin:0 0 4px" class="${good ? "yes" : "no"}">${good ? "This bid is sealed and stored unchanged" : "This receipt does not check out"}</h2>
+      <p class="small" style="margin:0">${sigOk ? "The cloud's signature on the receipt is valid." : "The cloud's signature on the receipt is not valid."}
+      ${included ? "The bid is in the cloud's records." : "The bid is not in the cloud's records."}</p></div></div>
+    <table style="margin-top:18px"><tr><td class="small" style="width:170px">Tender</td><td>${esc(r.tender_id)}</td></tr>
+    <tr><td class="small">Bidder ID</td><td class="hex">${esc(r.bidder_id)}</td></tr>
+    <tr><td class="small">Bid hash</td><td class="hex">${esc(r.bid_hash)}</td></tr>
+    <tr><td class="small">Bidder's SHA-256 key</td><td class="hex">${esc(r.pk_commitment)}</td></tr>
+    <tr><td class="small">Received</td><td>${when(r.received_at_ms)}</td></tr></table>`;
+}
+$("#go").onclick = () => check();
+$("#h").addEventListener("keydown", e => { if (e.key === "Enter") check(); });
+$("#file").onchange = async (e) => {
+  try { const rec = JSON.parse(await e.target.files[0].text()); $("#h").value = rec.receipt.bid_hash; check(rec); }
+  catch (err) { $("#out").innerHTML = `<div class="note bad">That file is not an e-tender receipt.</div>`; }
+};
+</script>
+</body></html>

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How it works · Secure E-Tender</title><link rel="stylesheet" href="/css/style.css"></head>
+<body>
+<main class="page">
+  <h1>How the system works</h1>
+  <p class="lede">Secure and Privacy-Preserving E-Tender System Using Homomorphic Encryption and Digital Signatures</p>
+  <div class="cols" style="grid-template-columns:1fr 1fr">
+    <div class="sheet"><h2>Key Management Center</h2>
+      <p>Runs on the authority's laptop. Generates the tender's Paillier key pair — the private key never leaves that laptop. Registers bidders: the Bidder ID is SHA-256(name | company | tender), and secret codes are stored only as SHA-256(tender : bidder : code).</p></div>
+    <div class="sheet"><h2>User Site (this browser)</h2>
+      <p>The bidder types name and company: the SHA-256 Bidder ID appears instantly. On submit, a one-time SHA-256 signing key is generated automatically (from name, company, secret code and fresh device randomness), the amount is encrypted with Paillier, and the SHA-256 bid hash is signed. Only the ciphertext and signature leave the browser.</p></div>
+    <div class="sheet"><h2>Cloud</h2>
+      <p>Verifies the secret code (lock-out after 3 failures) and the SHA-256 signature, checks the deadline, ciphertext range and duplicates, stores the encrypted bid and returns a receipt signed with its own SHA-256 Merkle key. After closing it computes E(SUM) and, for every pair, the blinded value E(r·(Ba−Bb)+r′) — entirely on ciphertexts — and signs the package.</p></div>
+    <div class="sheet"><h2>Authority Site</h2>
+      <p>Verifies the cloud's signature, decrypts only the sign of each blinded comparison to rank the bidders, requests only the L1 ciphertext with a signed request, re-verifies the winner's SHA-256 signature and decrypts only the winning amount and the average. Losing bids are never decrypted.</p></div>
+  </div>
+  <div class="sheet" style="margin-top:20px"><h2>Why the signatures are quantum-resistant</h2>
+    <p>RSA is broken by Shor's algorithm on a large quantum computer. The signatures in this system are built only from SHA-256 (Lamport one-time signatures, combined in a Merkle tree for the cloud and the authority). Their security depends only on SHA-256 being one-way; Grover's algorithm at most halves the security level, leaving about 128-bit security. This is the same principle as the NIST standard SLH-DSA (FIPS 205). Paillier encryption itself is not quantum-resistant; replacing it with lattice-based homomorphic encryption is future work.</p></div>
+  <div class="sheet"><h2>Security goals</h2>
+    <table><tr><th>Goal</th><th>Mechanism</th></tr>
+      <tr><td>Bid confidentiality</td><td>Paillier encryption in the browser; cloud never has the private key</td></tr>
+      <tr><td>Losing bids never revealed</td><td>Blinded pairwise comparison; only the winning bid is decrypted</td></tr>
+      <tr><td>Authentication</td><td>Secret code (3-try lock-out) + SHA-256 signature</td></tr>
+      <tr><td>Integrity &amp; non-repudiation</td><td>SHA-256 signature over (tender, bidder, ciphertext); signed cloud receipts</td></tr>
+      <tr><td>Replay / late bids</td><td>One bid per bidder, no copied ciphertexts, signed close, deadline check, one-time authority keys</td></tr>
+      <tr><td>Verifiable computation</td><td>Cloud signs the result package; authority verifies</td></tr>
+      <tr><td>Auditability</td><td>SHA-256 hash-chained audit log, verified in every browser</td></tr></table></div>
+</main>
+<script src="/js/common.js"></script><script>shell("/about.html");</script>
+</body></html>

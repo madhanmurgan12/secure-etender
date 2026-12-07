@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Place a bid · Secure E-Tender</title><link rel="stylesheet" href="/css/style.css"></head>
+<body>
+<main class="page">
+  <p class="small" style="margin:0 0 6px"><a href="/">All tenders</a></p>
+  <h1 id="title">Loading tender…</h1>
+  <p class="lede" id="desc" style="margin-bottom:6px"></p><p id="signed" class="small" style="margin:0 0 28px"></p>
+
+  <div class="cols">
+    <!-- left: the form -->
+    <div class="stack">
+      <section class="sheet" id="who">
+        <h2>Who is bidding</h2>
+        <p class="small" style="margin-top:-6px">Type your name and company exactly as they appear on your secret-code slip.</p>
+        <label for="name">Your name</label><input id="name" autocomplete="off" placeholder="Ravi Kumar">
+        <label for="company">Company</label><input id="company" autocomplete="off" placeholder="ABC Infra Pvt Ltd">
+        <div id="regMsg" aria-live="polite"></div>
+        <label for="code">Secret code <span class="small">— from your slip, 3 attempts</span></label>
+        <input id="code" class="secret" type="password" autocomplete="off" placeholder="XXXX-XXXX-XXXX">
+        <div class="actions"><button class="btn" id="verifyBtn" disabled>Check my code</button></div>
+        <div id="authMsg" aria-live="polite"></div>
+      </section>
+
+      <section class="sheet hide" id="amountSheet">
+        <h2>Your bid</h2>
+        <label for="amount">Total quoted amount in rupees</label>
+        <input id="amount" class="secret" type="password" inputmode="numeric" autocomplete="off" placeholder="••••••••">
+        <label for="amount2">Type it again</label>
+        <input id="amount2" class="secret" type="password" inputmode="numeric" autocomplete="off" placeholder="••••••••">
+        <p class="small">The amount stays hidden on screen and is encrypted on this computer. One bid per bidder — it cannot be changed after you submit.</p>
+        <div class="actions"><button class="btn" id="submitBtn">Seal and submit bid</button></div>
+        <div id="bidMsg" aria-live="polite"></div>
+      </section>
+
+      <section class="sheet hide" id="receiptSheet">
+        <h2>Bid received</h2>
+        <div class="envelope">
+          <div id="bidSeal"></div>
+          <div class="who"><p style="margin:0" class="yes" id="rSig"></p>
+            <p class="small" style="margin:4px 0 0" id="rTime"></p></div>
+        </div>
+        <label>Receipt number (bid hash)</label><div class="hexbox" id="rHash"></div>
+        <p class="small">Keep this number. Anyone can use it on <a href="/verify.html">Check a receipt</a> to confirm your bid is stored unchanged.</p>
+        <details><summary class="small" style="cursor:pointer">What the cloud received</summary>
+          <div class="hexbox" id="rCipher" style="max-height:120px;overflow:auto;margin-top:8px"></div>
+          <p class="small">This Paillier ciphertext is all that left your computer, along with its SHA-256 signature.</p></details>
+        <div class="actions"><button class="btn" id="dlReceipt">Download receipt</button>
+          <a class="btn quiet" id="boardLink">Watch the tender</a></div>
+      </section>
+    </div>
+
+    <!-- right: the envelope -->
+    <aside class="stack" id="aside">
+      <section class="sheet">
+        <div class="envelope">
+          <div id="idSeal"></div>
+          <div class="who">
+            <h3 id="idTitle">Your bidder seal</h3>
+            <p class="small" style="margin:0" id="idText">It is made from SHA-256 of your name, company and this tender, and appears as you type.</p>
+          </div>
+        </div>
+        <label>Bidder ID</label><div class="hexbox" id="bidderId">—</div>
+        <div class="rule"></div>
+        <div style="display:flex;justify-content:space-between;align-items:baseline;gap:12px">
+          <div><div class="small">Bidding closes in</div><div class="clock" id="cd">--:--:--</div></div>
+          <span class="status" id="status"></span>
+        </div>
+        <p class="small" style="margin:4px 0 0" id="dl"></p>
+      </section>
+
+      <section class="sheet">
+        <h2>What happens when you submit</h2>
+        <ol class="seq" id="steps">
+          <li data-s="key">A one-time SHA-256 signing key is made from your details and fresh randomness</li>
+          <li data-s="cipher">Your amount is encrypted with the tender's Paillier key</li>
+          <li data-s="hash">A SHA-256 bid hash is computed over tender, bidder and ciphertext</li>
+          <li data-s="sign">The bid hash is signed with your SHA-256 key</li>
+          <li data-s="send">The cloud checks your code and signature, then stores the sealed bid</li>
+          <li data-s="receipt">Your browser checks the cloud's signed receipt</li>
+        </ol>
+      </section>
+    </aside>
+  </div>
+</main>
+<script src="/js/common.js"></script><script src="/js/crypto.js"></script>
+<script>
+shell("");
+const tid = new URLSearchParams(location.search).get("t");
+let tender = null, info = null, offset = 0, receipt = null, registered = {};
+$("#idSeal").innerHTML = seal(null, 92);
+
+async function loadTender() {
+  info = await api("/api/info");
+  tender = await api(`/api/tenders/${encodeURIComponent(tid)}`);
+  offset = tender.server_time - Date.now() / 1000;
+  document.title = `${tender.title} · Secure E-Tender`;
+  $("#title").textContent = tender.title;
+  const signed = ETCrypto.merkleVerify(info.authority_root, { action: "publish", tender: tender.tender }, tender.authority_sig, info.authority_height);
+  $("#desc").textContent = tender.description || "";
+  $("#signed").innerHTML = signed ? `<span class="yes">✓ Published and signed by the tender authority</span>` : `<span class="no">Warning: the authority's signature on this tender could not be verified.</span>`;
+  $("#status").textContent = STATUS_TEXT[tender.status]; $("#status").className = "status " + tender.status;
+  $("#dl").textContent = "Deadline " + when(tender.deadline * 1000);
+  registered = {}; tender.bidders.forEach(b => registered[b.bidder_id] = b);
+  $("#boardLink").href = `/board.html?t=${encodeURIComponent(tid)}`;
+  if (tender.status !== "OPEN") {
+    $("#who").innerHTML = `<h2>Bidding has closed</h2><p class="muted">This tender no longer accepts bids.</p><a class="btn quiet" href="/board.html?t=${encodeURIComponent(tid)}">See the tender board</a>`;
+    $("#aside").classList.add("hide"); document.querySelector(".cols").style.gridTemplateColumns = "1fr";
+  }
+}
+setInterval(() => { if (tender) $("#cd").textContent = countdown(tender.deadline, offset); }, 1000);
+
+function currentId() {
+  const n = $("#name").value, c = $("#company").value;
+  return n.trim() && c.trim() ? ETCrypto.bidderId(n, c, tid) : null;
+}
+function onIdentity() {
+  const id = currentId();
+  $("#bidderId").textContent = id || "—";
+  $("#idSeal").innerHTML = seal(id, 92);
+  const r = id && registered[id];
+  $("#idTitle").textContent = r ? r.label : "Your bidder seal";
+  $("#regMsg").innerHTML = !id ? "" : r
+    ? (r.locked ? `<div class="note bad">${esc(r.label)} is locked after three wrong codes. Contact the tender authority.</div>`
+       : r.has_bid ? `<div class="note warn">${esc(r.label)} has already submitted a bid. Only one bid is allowed.</div>`
+       : `<div class="note ok">Found you: ${esc(r.label)}, registered for this tender.</div>`)
+    : `<div class="note warn">No registered bidder matches this name and company yet. Check the spelling against your slip.</div>`;
+  $("#verifyBtn").disabled = !(r && !r.locked && !r.has_bid && $("#code").value.trim());
+}
+["#name", "#company", "#code"].forEach(s => $(s).addEventListener("input", onIdentity));
+$("#code").addEventListener("keydown", e => { if (e.key === "Enter" && !$("#verifyBtn").disabled) $("#verifyBtn").click(); });
+
+$("#verifyBtn").onclick = async () => {
+  const id = currentId();
+  $("#verifyBtn").disabled = true;
+  try {
+    const r = await post(`/api/tenders/${encodeURIComponent(tid)}/auth`, { bidder_id: id, code_hash: ETCrypto.codeHash(tid, id, $("#code").value) });
+    if (r.ok && r.already_bid) { $("#authMsg").innerHTML = `<div class="note warn">Code accepted, but this bidder has already submitted a bid.</div>`; return; }
+    if (r.ok) {
+      $("#authMsg").innerHTML = `<div class="note ok">Code accepted. Enter your amount below.</div>`;
+      ["#name", "#company", "#code"].forEach(s => $(s).disabled = true);
+      $("#amountSheet").classList.remove("hide"); $("#amount").focus();
+    } else {
+      $("#authMsg").innerHTML = `<div class="note bad">${r.attempts_left === 0 ? "Wrong code. This bidder is now locked for the rest of the tender." : r.attempts_left ? `Wrong code. ${r.attempts_left} attempt${r.attempts_left > 1 ? "s" : ""} left.` : esc(r.reason)}</div>`;
+      if (r.attempts_left === 0) { await loadTender(); onIdentity(); } else $("#verifyBtn").disabled = false;
+    }
+  } catch (e) { $("#authMsg").innerHTML = `<div class="note bad">${esc(e.message)}</div>`; $("#verifyBtn").disabled = false; }
+};
+
+const mark = (s, cls) => { const li = document.querySelector(`#steps li[data-s="${s}"]`); if (li) li.className = cls; };
+const pause = (ms) => new Promise(r => setTimeout(r, ms));
+
+$("#submitBtn").onclick = async () => {
+  const a1 = $("#amount").value.replace(/[,\s]/g, ""), a2 = $("#amount2").value.replace(/[,\s]/g, "");
+  if (!/^\d{1,15}$/.test(a1) || Number(a1) <= 0) { $("#bidMsg").innerHTML = `<div class="note bad">Enter the amount as whole rupees, digits only.</div>`; return; }
+  if (a1 !== a2) { $("#bidMsg").innerHTML = `<div class="note bad">The two amounts are different. Type them again.</div>`; return; }
+  $("#submitBtn").disabled = true; $("#bidMsg").innerHTML = "";
+  document.querySelectorAll("#steps li").forEach(li => li.className = "");
+  try {
+    for (const s of ["key", "cipher", "hash", "sign"]) { mark(s, "on"); await pause(180); }
+    const sub = ETCrypto.prepareBid(tender, $("#name").value, $("#company").value, $("#code").value, a1);
+    for (const s of ["key", "cipher", "hash", "sign"]) mark(s, "done");
+    $("#amount").value = ""; $("#amount2").value = "";
+    mark("send", "on");
+    receipt = await post(`/api/tenders/${encodeURIComponent(tid)}/bids`, sub);
+    mark("send", "done"); mark("receipt", "on"); await pause(150);
+    const ok = ETCrypto.merkleVerify(info.cloud_root, receipt.receipt, receipt.cloud_signature, info.cloud_height) && receipt.receipt.bid_hash === sub.bid_hash;
+    mark("receipt", ok ? "done" : "");
+    $("#amountSheet").classList.add("hide"); $("#who").classList.add("hide"); $("#receiptSheet").classList.remove("hide");
+    $("#bidSeal").innerHTML = seal(sub.bid_hash, 104, { stamp: true });
+    $("#rHash").textContent = sub.bid_hash; $("#rCipher").textContent = sub.cipher;
+    $("#rTime").textContent = "Received by the cloud on " + when(receipt.receipt.received_at_ms);
+    $("#rSig").textContent = ok ? "Sealed and stored. Receipt signature checked." : "Stored, but the receipt signature could not be checked.";
+    $("#rSig").className = ok ? "yes" : "no";
+  } catch (e) {
+    $("#bidMsg").innerHTML = `<div class="note bad">The cloud did not accept this bid: ${esc(e.message)}.</div>`;
+    document.querySelectorAll("#steps li").forEach(li => li.className = "");
+    $("#submitBtn").disabled = false;
+  }
+};
+$("#dlReceipt").onclick = () => {
+  const blob = new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `receipt_${tid}_${receipt.receipt.bid_hash.slice(0, 12)}.json`; a.click();
+};
+loadTender().catch(e => { $("#title").textContent = "Tender not found"; $("#desc").textContent = "Check the link, or pick a tender from the list."; });
+</script>
+</body></html>

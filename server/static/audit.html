@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Audit log · Secure E-Tender</title><link rel="stylesheet" href="/css/style.css"></head>
+<body>
+<main class="page">
+  <h1>Audit log</h1>
+  <p class="lede">Every event is recorded with the SHA-256 hash of the entry before it. If anyone edits or deletes an entry, the chain breaks — and your browser re-checks the whole chain each time this page loads.</p>
+  <section class="sheet" id="status" aria-live="polite"><p class="muted">Checking the chain…</p></section>
+  <section class="sheet"><table id="log"></table></section>
+</main>
+<script src="/js/common.js"></script><script src="/js/crypto.js"></script>
+<script>
+shell("/audit.html");
+const entryHash = (e) => ETCrypto.sha256Hex(ETCrypto.canonical({ actor: e.actor, details: e.details, event: e.event, index: e.index, prev_hash: e.prev_hash, time: e.time }));
+async function load() {
+  const a = await api("/api/audit");
+  let prev = "0".repeat(64), brokenAt = null;
+  for (const e of a.entries) {
+    if (e.prev_hash !== prev || entryHash(e) !== e.hash) { brokenAt = e.index; break; }
+    prev = e.hash;
+  }
+  $("#status").innerHTML = brokenAt === null
+    ? `<div class="envelope">${seal(prev, 80)}<div class="who"><h2 class="yes" style="margin:0">Chain intact</h2>
+        <p class="small" style="margin:4px 0 0">All ${a.entries.length} entries checked in this browser. The seal shows the latest hash.</p></div></div>`
+    : `<h2 class="no" style="margin:0">Chain broken at entry ${brokenAt}</h2><p class="small">An entry was changed after it was written.</p>`;
+  const det = (d) => Object.entries(d).map(([k, v]) => `${esc(k.replace(/_/g, " "))}: ${esc(v)}`).join("<br>");
+  $("#log").innerHTML = `<tr><th>#</th><th>Time</th><th>By</th><th>Event</th><th>Details</th><th>Entry hash</th></tr>` +
+    a.entries.slice().reverse().map(e => `<tr><td>${e.index}</td><td class="small" style="white-space:nowrap">${when(e.time)}</td><td>${esc(e.actor[0] + e.actor.slice(1).toLowerCase())}</td>
+      <td>${esc(e.event)}</td><td class="small">${det(e.details)}</td><td class="hex">${short(e.hash, 16)}</td></tr>`).join("");
+}
+load(); setInterval(load, 5000);
+</script>
+</body></html>

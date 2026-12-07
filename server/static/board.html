@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tender board · Secure E-Tender</title><link rel="stylesheet" href="/css/style.css"></head>
+<body>
+<main class="page">
+  <p class="small" style="margin:0 0 6px"><a href="/">All tenders</a></p>
+  <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><h1 id="title" style="margin:0">Loading…</h1><span class="status" id="status"></span></div>
+  <p class="lede" id="desc" style="margin-top:8px"></p>
+
+  <section class="sheet hide" id="resultSheet" style="margin-bottom:20px">
+    <div class="cols">
+      <div>
+        <div class="small">Lowest bid (L1) — the only bid ever decrypted</div>
+        <div class="amount" id="amount"></div>
+        <h2 style="margin:12px 0 2px" id="winner"></h2>
+        <p class="small" style="margin:0" id="winnerCo"></p>
+      </div>
+      <div class="envelope"><div id="winSeal"></div>
+        <div class="who"><p style="margin:0" id="resSig"></p>
+          <p class="small" style="margin:6px 0 0" id="avg"></p><p class="small" style="margin:4px 0 0" id="resNote"></p></div></div>
+    </div>
+    <div class="rule"></div>
+    <h2>Ranking</h2>
+    <p class="small" style="margin-top:-8px">Worked out from encrypted, randomly blinded comparisons. Only the sign of each comparison was decrypted, so the other amounts stay sealed.</p>
+    <table id="ranking"></table>
+  </section>
+
+  <div class="facts">
+    <div><span>Bidding closes in</span><b id="cd">--</b></div>
+    <div><span>Sealed bids received</span><b id="nb">0</b></div>
+    <div><span>Registered bidders</span><b id="nr">0</b></div>
+  </div>
+  <div class="note warn hide" id="progress" aria-live="polite"></div>
+
+  <section class="sheet" style="margin-top:20px">
+    <h2>Sealed bids</h2>
+    <p class="small" style="margin-top:-8px">Each seal is drawn from the bid's SHA-256 hash. Amounts are stored only as Paillier ciphertexts.</p>
+    <table id="bids"></table>
+  </section>
+  <section class="sheet"><h2>Registered bidders</h2><table id="regs"></table></section>
+</main>
+<script src="/js/common.js"></script><script src="/js/crypto.js"></script>
+<script>
+shell("");
+const tid = new URLSearchParams(location.search).get("t");
+let t = null, info = null, offset = 0, lastBids = "";
+async function load() {
+  try {
+    info = info || await api("/api/info");
+    t = await api(`/api/tenders/${encodeURIComponent(tid)}`);
+    offset = t.server_time - Date.now() / 1000;
+    document.title = `${t.title} · Secure E-Tender`;
+    $("#title").textContent = t.title;
+    $("#desc").textContent = `${t.description ? t.description.replace(/\.?$/, ".") + " " : ""}Tender ${t.id}, deadline ${when(t.deadline * 1000)}.`;
+    $("#status").textContent = STATUS_TEXT[t.status]; $("#status").className = "status " + t.status;
+    $("#nb").textContent = t.bids; $("#nr").textContent = t.registered;
+    const bids = await api(`/api/tenders/${encodeURIComponent(tid)}/bids`);
+    const key = bids.map(b => b.bid_hash).join();
+    if (key !== lastBids) {
+      lastBids = key;
+      $("#bids").innerHTML = bids.length ? `<tr><th></th><th>Bidder</th><th>Bid hash</th><th class="num">Received</th></tr>` +
+        bids.map(b => `<tr><td style="width:56px">${seal(b.bid_hash, 44)}</td><td><b>${esc(b.label)}</b></td>
+          <td class="hex">${b.bid_hash}</td><td class="num small">${when(b.received_at * 1000)}</td></tr>`).join("")
+        : `<tr><td class="muted">No bids yet. They appear here the moment the cloud accepts them.</td></tr>`;
+    }
+    $("#regs").innerHTML = `<tr><th>Bidder</th><th>Name and company</th><th>Bidder ID</th><th>State</th></tr>` +
+      t.bidders.map(b => `<tr><td><b>${esc(b.label)}</b></td><td>${esc(b.name)}<div class="small">${esc(b.company)}</div></td>
+        <td class="hex">${short(b.bidder_id, 24)}</td>
+        <td>${b.locked ? '<span class="no">Locked</span>' : b.has_bid ? '<span class="yes">Bid sealed</span>' : '<span class="muted">Not yet</span>'}</td></tr>`).join("");
+    const p = $("#progress");
+    if (t.package_status === "COMPUTING") { p.classList.remove("hide"); p.textContent = `The cloud is comparing encrypted bids: ${Math.round(t.package_progress * 100)}% done.`; }
+    else if (t.package_status === "READY" && !t.result) { p.classList.remove("hide"); p.textContent = "The cloud has signed the encrypted comparisons. The authority is now decrypting their signs."; }
+    else p.classList.add("hide");
+    if (t.result) showResult(t.result);
+  } catch (e) { $("#desc").textContent = "This tender could not be loaded. Check the link, or wait a moment if the server is waking up."; }
+}
+function showResult(r) {
+  const res = r.result;
+  $("#resultSheet").classList.remove("hide");
+  const ok = ETCrypto.merkleVerify(info.authority_root, { action: "result", result: res }, r.authority_sig, info.authority_height);
+  $("#resSig").innerHTML = ok ? `<span class="yes">Result signed by the tender authority.</span>` : `<span class="no">The authority's signature on this result is not valid.</span>`;
+  $("#amount").textContent = rupees(res.winning_amount);
+  $("#winner").textContent = `${res.winner_name}`;
+  $("#winnerCo").textContent = `${res.winner_company}, ${res.winner_label}`;
+  if (!$("#winSeal").innerHTML) $("#winSeal").innerHTML = seal(res.winner_bid_hash, 104);
+  $("#avg").textContent = `Average of all ${res.bids} bids: ${rupees(res.average)} (from the encrypted sum).`;
+  $("#resNote").textContent = `${res.comparisons} blinded comparisons decrypted in ${res.decrypt_seconds} s.`;
+  const names = {}; t.bidders.forEach(b => names[b.bidder_id] = b);
+  $("#ranking").innerHTML = `<tr><th>Rank</th><th>Bidder</th><th>Company</th><th class="num">Amount</th></tr>` +
+    res.ranking.map(x => `<tr><td><b>L${x.rank}</b></td><td>${esc(names[x.bidder_id]?.name)} <span class="small">${esc(x.label)}</span></td>
+      <td>${esc(names[x.bidder_id]?.company)}</td>
+      <td class="num">${x.rank === 1 ? `<b>${rupees(res.winning_amount)}</b>` : '<span class="small">Sealed</span>'}</td></tr>`).join("");
+}
+load(); setInterval(load, 3000);
+setInterval(() => { if (t) $("#cd").textContent = t.status === "OPEN" ? countdown(t.deadline, offset) : "Closed"; }, 1000);
+</script>
+</body></html>

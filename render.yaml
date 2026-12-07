@@ -1,9 +1,3 @@
-databases:
-  - name: etender-db
-    plan: free
-    databaseName: etender
-    user: etender
-
 services:
   - type: web
     name: etender-cloud
@@ -16,8 +10,6 @@ services:
       - key: PYTHON_VERSION
         value: 3.12.8
       - key: DATABASE_URL
-        fromDatabase:
-          name: etender-db
-          property: connectionString
+        sync: false          # Neon connection string, pasted in Render -> Environment
       - key: CLOUD_SECRET
         generateValue: true
